@@ -1,0 +1,1198 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GeoDingo - משחק זיהוי מדינות</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/geodingo-icon-32.png">
+  <link rel="apple-touch-icon" sizes="192x192" href="assets/geodingo-icon-192.png">
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
+  
+  <style>
+    * { box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body {
+      background-color: #f0f2f5; display: flex; flex-direction: column;
+      height: 100vh; height: 100dvh; overflow: hidden;
+    }
+
+    /* Top Bar */
+    header {
+      background: #1a73e8; color: white; padding: 12px 20px;
+      display: flex; justify-content: space-between; align-items: center;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.15); z-index: 1000;
+    }
+    .score-board { font-size: 18px; font-weight: bold; }
+    .app-icon { width: 32px; height: 32px; border-radius: 50%; vertical-align: middle; object-fit: cover; }
+
+    /* Map View Container */
+    #map-wrapper { flex: 1; position: relative; overflow: hidden; background: #e5e3df; }
+    #map { width: 100%; height: 100%; transition: transform 0.5s ease; }
+    /* direction: ltr חובה כאן - globe.gl יוצר פנימית שכבות עם מיקום absolute בלי left מפורש,
+       ותחת dir="rtl" של הדף הן קופצות לצד הלא נכון של המסך */
+    #globe-container { position: absolute; inset: 0; width: 100%; height: 100%; display: none; background: #000010; direction: ltr; }
+
+    /* Game Controls / Panel */
+    #game-panel {
+      background: white; padding: 16px; padding-bottom: max(16px, env(safe-area-inset-bottom));
+      border-top-left-radius: 16px; border-top-right-radius: 16px;
+      box-shadow: 0 -4px 12px rgba(0,0,0,0.1); z-index: 1000; display: flex; flex-direction: column; gap: 12px;
+      flex-shrink: 0; overflow-y: auto; max-height: 60vh;
+    }
+
+    .question-title { font-size: 18px; font-weight: bold; text-align: center; color: #333; }
+    
+    /* Options Grid */
+    .options-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .btn-option {
+      background: #f8f9fa; border: 2px solid #dadce0; border-radius: 8px;
+      padding: 12px; font-size: 15px; font-weight: 600; cursor: pointer; transition: all 0.2s;
+    }
+    .btn-option:hover { background: #e8f0fe; border-color: #1a73e8; }
+    .btn-option.correct { background: #ceead6; border-color: #34a853; color: #137333; }
+    .btn-option.wrong { background: #fce8e6; border-color: #ea4335; color: #c5221f; }
+
+    /* Bonus Question Panel */
+    #bonus-panel { display: none; flex-direction: column; gap: 10px; text-align: center; }
+    .year-input-group { display: flex; justify-content: center; gap: 10px; align-items: center; }
+    input[type="number"] { width: 100px; padding: 8px; font-size: 16px; text-align: center; border: 1px solid #ccc; border-radius: 6px; }
+
+    /* Actions & Utility Buttons */
+    .action-btn {
+      background: #1a73e8; color: white; border: none; padding: 10px 16px;
+      border-radius: 8px; font-size: 15px; font-weight: bold; cursor: pointer;
+    }
+    .action-btn:hover { background: #1557b0; }
+    .tools-group { display: flex; gap: 6px; flex-wrap: wrap; }
+    .tool-btn { background: #fff; border: 1px solid #ccc; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: bold; }
+    .tool-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* Hint overlay drawn on the map inside the country's shape */
+    .hint-iso {
+      font-size: 26px; font-weight: 900; color: #1a1a1a; white-space: nowrap;
+      background: rgba(255,255,255,0.9); padding: 3px 10px; border-radius: 8px;
+      border: 2px solid #333; box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+    }
+    .hint-flag img {
+      width: 70px; height: 46px; object-fit: cover; border-radius: 4px;
+      border: 2px solid #333; box-shadow: 0 2px 6px rgba(0,0,0,0.35); display: block;
+    }
+
+    /* Overlay Screen (Summary) */
+    #summary-screen {
+      display: none; position: absolute; inset: 0; background: rgba(255,255,255,0.95);
+      z-index: 2000; flex-direction: column; justify-content: center; align-items: center; gap: 20px;
+    }
+
+    /* Interesting Fact box */
+    .fact-box {
+      font-size: 14px; color: #333; text-align: center; line-height: 1.5;
+      background: #f0f7f0; border-radius: 8px; padding: 10px; min-height: 0;
+    }
+    .fact-box:empty { display: none; padding: 0; }
+
+    /* Settings Overlay */
+    #settings-screen {
+      display: none; position: absolute; inset: 0; background: rgba(0,0,0,0.5);
+      z-index: 2100; justify-content: center; align-items: center;
+    }
+    .settings-card {
+      background: white; border-radius: 16px; padding: 24px; width: min(90vw, 360px);
+      display: flex; flex-direction: column; gap: 18px; box-shadow: 0 8px 30px rgba(0,0,0,0.3);
+    }
+    .settings-row { display: flex; flex-direction: column; gap: 8px; }
+    .lang-buttons { display: flex; gap: 8px; }
+    .lang-btn {
+      flex: 1; padding: 10px; border-radius: 8px; border: 2px solid #dadce0;
+      background: #f8f9fa; cursor: pointer; font-weight: 600; font-size: 14px;
+    }
+    .lang-btn.active { border-color: #1a73e8; background: #e8f0fe; color: #1a73e8; }
+    .territory-option { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px; }
+    .territory-option input { width: 18px; height: 18px; cursor: pointer; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div><img src="assets/geodingo-icon-32.png" alt="GeoDingo" class="app-icon"> <b>GeoDingo</b> | <span id="question-word">שאלה</span> <span id="q-num">1</span>/10</div>
+    <div style="display:flex; align-items:center; gap:12px;">
+      <div class="score-board"><span id="score-label">ניקוד:</span> <span id="score">0</span></div>
+      <button class="tool-btn" id="settings-btn" onclick="openSettings()">⚙️</button>
+    </div>
+  </header>
+
+  <div id="map-wrapper">
+    <div id="map"></div>
+    <div id="globe-container"></div>
+  </div>
+
+  <div id="game-panel">
+    <div style="display: flex; justify-content: space-between; align-items: center;">
+      <div class="question-title" id="prompt-text">איזו מדינה/מחוז זו?</div>
+      <div class="tools-group">
+        <button class="tool-btn" id="view-mode-btn" onclick="toggleViewMode()">🌐 גלובוס</button>
+        <button class="tool-btn" id="layer-btn" onclick="cycleMapLayer()">🗺️ תצוגה רגילה</button>
+        <button class="tool-btn" id="surprise-btn" onclick="toggleSurpriseMe()">🙈 תפתיע אותי: כבוי</button>
+        <button class="tool-btn" id="hint-btn" onclick="showHint()">💡 רמז</button>
+      </div>
+    </div>
+
+    <!-- Main Options -->
+    <div class="options-grid" id="options-container"></div>
+
+    <!-- Bonus Section -->
+    <div id="bonus-panel">
+      <div id="bonus-content"></div>
+    </div>
+
+    <button id="next-btn" class="action-btn" style="display:none;" onclick="nextQuestion()">לשאלה הבאה ➔</button>
+
+    <!-- Interesting Fact Section -->
+    <div id="fact-section" style="display:none; flex-direction:column; gap:8px;">
+      <button class="action-btn" id="fact-btn" onclick="showCountryFact()" style="background:#34a853;">📖 עובדה מעניינת</button>
+      <div id="fact-content" class="fact-box"></div>
+    </div>
+  </div>
+
+  <!-- End Game Overlay -->
+  <div id="summary-screen">
+    <img src="assets/geodingo-icon-192.png" alt="GeoDingo" style="width:120px; height:120px; border-radius:50%; object-fit:cover; box-shadow:0 4px 14px rgba(0,0,0,0.2);">
+    <h1 id="game-over-title">🎉 המשחק הסתיים!</h1>
+    <h2><span id="final-score-label">הניקוד הסופי שלך:</span> <span id="final-score">0</span> <span id="final-score-suffix">נקודות</span></h2>
+    <button class="action-btn" id="new-game-btn" onclick="restartGame()">משחק חדש 🔄</button>
+  </div>
+
+  <!-- Settings Overlay -->
+  <div id="settings-screen">
+    <div class="settings-card">
+      <h2 id="settings-title">הגדרות</h2>
+
+      <div class="settings-row">
+        <label id="settings-lang-label">שפת ממשק</label>
+        <div class="lang-buttons">
+          <button class="lang-btn" data-lang="he" onclick="setLanguage('he')">עברית</button>
+          <button class="lang-btn" data-lang="en" onclick="setLanguage('en')">English</button>
+        </div>
+      </div>
+
+      <div class="settings-row">
+        <label class="territory-option">
+          <input type="checkbox" id="territories-checkbox" onchange="onTerritoriesToggle(this.checked)">
+          <span id="settings-territories-label">כלול גם אזורים ומחוזות (כמו טקסס, ווילס)</span>
+        </label>
+      </div>
+
+      <button class="action-btn" id="settings-close-btn" onclick="closeSettings()">סגור</button>
+    </div>
+  </div>
+
+  <!-- Leaflet JS -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+
+  <!-- Globe.gl (מצב גלובוס תלת-ממדי, מבוסס Three.js) -->
+  <script src="https://unpkg.com/globe.gl"></script>
+
+  <script>
+    // מאגר גדול של מדינות וטריטוריות מוכרות - geo יילקח בזמן אמת מ-OpenStreetMap לפי query
+    // year: שנת עצמאות/ייסוד (null = אין שנה חד-משמעית, ואז לא תוצג שאלת בונוס)
+    const database = [
+      // אירופה
+      { name: "איטליה", year: 1861, query: "Italy", continent: "europe", iso2: "IT" },
+      { name: "גרמניה", year: 1871, query: "Germany", continent: "europe", iso2: "DE" },
+      { name: "יוון", year: 1830, query: "Greece", continent: "europe", iso2: "GR" },
+      { name: "פורטוגל", year: 1143, query: "Portugal", continent: "europe", iso2: "PT" },
+      { name: "בלגיה", year: 1830, query: "Belgium", continent: "europe", iso2: "BE" },
+      { name: "הולנד", year: 1648, query: "Netherlands", continent: "europe", iso2: "NL" },
+      { name: "שוויץ", year: 1291, query: "Switzerland", continent: "europe", iso2: "CH" },
+      { name: "נורווגיה", year: 1905, query: "Norway", continent: "europe", iso2: "NO" },
+      { name: "פינלנד", year: 1917, query: "Finland", continent: "europe", iso2: "FI" },
+      { name: "אירלנד", year: 1922, query: "Ireland", continent: "europe", iso2: "IE" },
+      { name: "איסלנד", year: 1944, query: "Iceland", continent: "europe", iso2: "IS" },
+      { name: "פולין", year: 1918, query: "Poland", continent: "europe", iso2: "PL" },
+      { name: "אוקראינה", year: 1991, query: "Ukraine", continent: "europe", iso2: "UA" },
+      { name: "רומניה", year: 1877, query: "Romania", continent: "europe", iso2: "RO" },
+      { name: "בולגריה", year: 1878, query: "Bulgaria", continent: "europe", iso2: "BG" },
+      { name: "סרביה", year: 1878, query: "Serbia", continent: "europe", iso2: "RS" },
+      { name: "אלבניה", year: 1912, query: "Albania", continent: "europe", iso2: "AL" },
+      { name: "צ'כיה", year: 1993, query: "Czech Republic", continent: "europe", iso2: "CZ" },
+      { name: "קרואטיה", year: 1991, query: "Croatia", continent: "europe", iso2: "HR" },
+      { name: "סלובניה", year: 1991, query: "Slovenia", continent: "europe", iso2: "SI" },
+      { name: "מולדובה", year: 1991, query: "Moldova", continent: "europe", iso2: "MD" },
+      { name: "ליטא", year: 1990, query: "Lithuania", continent: "europe", iso2: "LT" },
+      { name: "לטביה", year: 1991, query: "Latvia", continent: "europe", iso2: "LV" },
+      { name: "אסטוניה", year: 1991, query: "Estonia", continent: "europe", iso2: "EE" },
+      { name: "שוודיה", year: 1523, query: "Sweden", continent: "europe", iso2: "SE" },
+      { name: "ספרד", year: null, query: "Spain", continent: "europe", iso2: "ES" },
+      { name: "צרפת", year: null, query: "France", continent: "europe", iso2: "FR" },
+      { name: "בריטניה", year: null, query: "United Kingdom", continent: "europe", iso2: "GB" },
+      // אסיה
+      { name: "יפן", year: 660, query: "Japan", continent: "asia", iso2: "JP" },
+      { name: "הודו", year: 1947, query: "India", continent: "asia", iso2: "IN" },
+      { name: "פקיסטן", year: 1947, query: "Pakistan", continent: "asia", iso2: "PK" },
+      { name: "בנגלדש", year: 1971, query: "Bangladesh", continent: "asia", iso2: "BD" },
+      { name: "אינדונזיה", year: 1945, query: "Indonesia", continent: "asia", iso2: "ID" },
+      { name: "מלזיה", year: 1957, query: "Malaysia", continent: "asia", iso2: "MY" },
+      { name: "סינגפור", year: 1965, query: "Singapore", continent: "asia", iso2: "SG" },
+      { name: "פיליפינים", year: 1946, query: "Philippines", continent: "asia", iso2: "PH" },
+      { name: "וייטנאם", year: 1945, query: "Vietnam", continent: "asia", iso2: "VN" },
+      { name: "דרום קוריאה", year: 1948, query: "South Korea", continent: "asia", iso2: "KR" },
+      { name: "ישראל", year: 1948, query: "Israel", continent: "asia", iso2: "IL" },
+      { name: "ירדן", year: 1946, query: "Jordan", continent: "asia", iso2: "JO" },
+      { name: "עיראק", year: 1932, query: "Iraq", continent: "asia", iso2: "IQ" },
+      { name: "לבנון", year: 1943, query: "Lebanon", continent: "asia", iso2: "LB" },
+      { name: "סעודיה", year: 1932, query: "Saudi Arabia", continent: "asia", iso2: "SA" },
+      { name: "איחוד האמירויות", year: 1971, query: "United Arab Emirates", continent: "asia", iso2: "AE" },
+      { name: "קטאר", year: 1971, query: "Qatar", continent: "asia", iso2: "QA" },
+      { name: "כווית", year: 1961, query: "Kuwait", continent: "asia", iso2: "KW" },
+      { name: "תורכיה", year: 1923, query: "Turkey", continent: "asia", iso2: "TR" },
+      { name: "אפגניסטן", year: 1919, query: "Afghanistan", continent: "asia", iso2: "AF" },
+      { name: "מונגוליה", year: 1921, query: "Mongolia", continent: "asia", iso2: "MN" },
+      { name: "תאילנד", year: null, query: "Thailand", continent: "asia", iso2: "TH" },
+      { name: "סין", year: null, query: "China", continent: "asia", iso2: "CN" },
+      // אפריקה
+      { name: "מצרים", year: 1922, query: "Egypt", continent: "africa", iso2: "EG" },
+      { name: "דרום אפריקה", year: 1910, query: "South Africa", continent: "africa", iso2: "ZA" },
+      { name: "ניגריה", year: 1960, query: "Nigeria", continent: "africa", iso2: "NG" },
+      { name: "קניה", year: 1963, query: "Kenya", continent: "africa", iso2: "KE" },
+      { name: "גאנה", year: 1957, query: "Ghana", continent: "africa", iso2: "GH" },
+      { name: "מרוקו", year: 1956, query: "Morocco", continent: "africa", iso2: "MA" },
+      { name: "אלג'יריה", year: 1962, query: "Algeria", continent: "africa", iso2: "DZ" },
+      { name: "תוניסיה", year: 1956, query: "Tunisia", continent: "africa", iso2: "TN" },
+      { name: "לוב", year: 1951, query: "Libya", continent: "africa", iso2: "LY" },
+      { name: "טנזניה", year: 1961, query: "Tanzania", continent: "africa", iso2: "TZ" },
+      { name: "אוגנדה", year: 1962, query: "Uganda", continent: "africa", iso2: "UG" },
+      { name: "זימבבואה", year: 1980, query: "Zimbabwe", continent: "africa", iso2: "ZW" },
+      { name: "אנגולה", year: 1975, query: "Angola", continent: "africa", iso2: "AO" },
+      { name: "מוזמביק", year: 1975, query: "Mozambique", continent: "africa", iso2: "MZ" },
+      { name: "סנגל", year: 1960, query: "Senegal", continent: "africa", iso2: "SN" },
+      { name: "אתיופיה", year: null, query: "Ethiopia", continent: "africa", iso2: "ET" },
+      // אמריקה
+      { name: "ארצות הברית", year: 1776, query: "United States", continent: "america", iso2: "US" },
+      { name: "קנדה", year: 1867, query: "Canada", continent: "america", iso2: "CA" },
+      { name: "מקסיקו", year: 1810, query: "Mexico", continent: "america", iso2: "MX" },
+      { name: "ברזיל", year: 1822, query: "Brazil", continent: "america", iso2: "BR" },
+      { name: "ארגנטינה", year: 1816, query: "Argentina", continent: "america", iso2: "AR" },
+      { name: "צ'ילה", year: 1818, query: "Chile", continent: "america", iso2: "CL" },
+      { name: "קולומביה", year: 1810, query: "Colombia", continent: "america", iso2: "CO" },
+      { name: "פרו", year: 1821, query: "Peru", continent: "america", iso2: "PE" },
+      { name: "ונצואלה", year: 1811, query: "Venezuela", continent: "america", iso2: "VE" },
+      { name: "קובה", year: 1902, query: "Cuba", continent: "america", iso2: "CU" },
+      { name: "האיטי", year: 1804, query: "Haiti", continent: "america", iso2: "HT" },
+      { name: "פנמה", year: 1903, query: "Panama", continent: "america", iso2: "PA" },
+      // אוקיאניה
+      { name: "אוסטרליה", year: 1901, query: "Australia", continent: "oceania", iso2: "AU" },
+      { name: "ניו זילנד", year: 1907, query: "New Zealand", continent: "oceania", iso2: "NZ" },
+      { name: "פיג'י", year: 1970, query: "Fiji", continent: "oceania", iso2: "FJ" },
+      { name: "פפואה גינאה החדשה", year: 1975, query: "Papua New Guinea", continent: "oceania", iso2: "PG" },
+      // טריטוריות ואזורים מוכרים (לא מדינות עצמאיות - ללא דגל/ראש ממשלה נפרד)
+      // code: קיצור טקסטואלי לרמז, במקום דגל שאין להן. nameEn: שם תצוגה באנגלית
+      { name: "טקסס (ארה\"ב)", nameEn: "Texas (US)", year: 1845, query: "Texas, United States", continent: "territory", code: "TX" },
+      { name: "קליפורניה (ארה\"ב)", nameEn: "California (US)", year: 1850, query: "California, United States", continent: "territory", code: "CA" },
+      { name: "פלורידה (ארה\"ב)", nameEn: "Florida (US)", year: 1845, query: "Florida, United States", continent: "territory", code: "FL" },
+      { name: "הוואי (ארה\"ב)", nameEn: "Hawaii (US)", year: 1959, query: "Hawaii, United States", continent: "territory", code: "HI" },
+      { name: "ווילס (בריטניה)", nameEn: "Wales (UK)", year: null, query: "Wales, United Kingdom", continent: "territory", code: "WAL" },
+      { name: "סקוטלנד (בריטניה)", nameEn: "Scotland (UK)", year: null, query: "Scotland, United Kingdom", continent: "territory", code: "SCO" },
+      { name: "בוואריה (גרמניה)", nameEn: "Bavaria (Germany)", year: null, query: "Bavaria, Germany", continent: "territory", code: "BY" },
+      { name: "סיציליה (איטליה)", nameEn: "Sicily (Italy)", year: null, query: "Sicily, Italy", continent: "territory", code: "SIC" },
+      { name: "קוויבק (קנדה)", nameEn: "Quebec (Canada)", year: null, query: "Quebec, Canada", continent: "territory", code: "QC" },
+      { name: "פוארטו ריקו (ארה\"ב)", nameEn: "Puerto Rico", year: 1898, query: "Puerto Rico", continent: "territory", code: "PR" }
+    ];
+
+    // מילון תרגומים לכל טקסט ה-UI. ערך שהוא פונקציה מקבל פרמטרים לתבנית (למשל שם/מספר)
+    const STRINGS = {
+      he: {
+        title: 'GeoDingo - משחק זיהוי מדינות',
+        questionWord: 'שאלה',
+        scoreLabel: 'ניקוד:',
+        promptDefault: 'איזו מדינה/מחוז זו?',
+        promptLoading: 'טוען מפה...',
+        promptError: 'שגיאה בטעינת המפה, נסה שוב',
+        globeBtn: '🌐 גלובוס',
+        mapBtn: '🗺️ מפה',
+        layerStreet: '🗺️ תצוגה רגילה',
+        layerSatellite: '🛰️ לוויין',
+        layerTerrain: '⛰️ מפת גבהים',
+        surpriseBtn: on => `🙈 תפתיע אותי: ${on ? 'פעיל' : 'כבוי'}`,
+        hintBtn: '💡 רמז',
+        hintUnavailable: 'אין רמז זמין עבור ישות זו',
+        settingsBtn: '⚙️',
+        nextBtn: 'לשאלה הבאה ➔',
+        bonusLoading: 'טוען שאלת בונוס...',
+        bonusYearQuestion: (name, isTerritory) => `⭐ שאלת בונוס! באיזו שנה ${isTerritory ? 'הצטרפה / נוסדה' : 'הוקמה / קיבלה עצמאות'} ${name}?`,
+        yearPlaceholder: 'למשל: 1948',
+        submitBtn: 'אישור',
+        yearCorrect: (year, points) => `תשובה נכונה: ${year}. קיבלת ${points} נק' בונוס!`,
+        yearMissed: year => `לא הוזנה שנה. התשובה הנכונה: ${year}`,
+        bonusFlagQuestion: name => `⭐ שאלת בונוס! מהו הדגל של ${name}?`,
+        bonusLeaderQuestion: (role, name) => `⭐ שאלת בונוס! מי ${role} של ${name}?`,
+        rolePM: 'ראש הממשלה',
+        rolePresident: 'הנשיא/ה',
+        gameOverTitle: '🎉 המשחק הסתיים!',
+        finalScoreLabel: 'הניקוד הסופי שלך:',
+        pointsSuffix: 'נקודות',
+        newGameBtn: 'משחק חדש 🔄',
+        settingsTitle: 'הגדרות',
+        languageLabel: 'שפת ממשק',
+        territoriesLabel: 'כלול גם אזורים ומחוזות (כמו טקסס, ווילס)',
+        closeBtn: 'סגור',
+        factBtnFirst: '📖 עובדה מעניינת',
+        factBtnMore: '📖 עוד עובדה',
+        factLoading: 'טוען...',
+        factUnavailable: 'אין מידע זמין כרגע'
+      },
+      en: {
+        title: 'GeoDingo - Country Guessing Game',
+        questionWord: 'Question',
+        scoreLabel: 'Score:',
+        promptDefault: 'Which country/region is this?',
+        promptLoading: 'Loading map...',
+        promptError: 'Error loading map, try again',
+        globeBtn: '🌐 Globe',
+        mapBtn: '🗺️ Map',
+        layerStreet: '🗺️ Normal View',
+        layerSatellite: '🛰️ Satellite',
+        layerTerrain: '⛰️ Elevation Map',
+        surpriseBtn: on => `🙈 Surprise Me: ${on ? 'On' : 'Off'}`,
+        hintBtn: '💡 Hint',
+        hintUnavailable: 'No hint available for this entity',
+        settingsBtn: '⚙️',
+        nextBtn: 'Next Question ➔',
+        bonusLoading: 'Loading bonus question...',
+        bonusYearQuestion: (name, isTerritory) => `⭐ Bonus question! What year did ${name} ${isTerritory ? 'join / was founded' : 'gain independence / was established'}?`,
+        yearPlaceholder: 'e.g. 1948',
+        submitBtn: 'Submit',
+        yearCorrect: (year, points) => `Correct answer: ${year}. You got ${points} bonus points!`,
+        yearMissed: year => `No year entered. The correct answer: ${year}`,
+        bonusFlagQuestion: name => `⭐ Bonus question! What is the flag of ${name}?`,
+        bonusLeaderQuestion: (role, name) => `⭐ Bonus question! Who is the ${role} of ${name}?`,
+        rolePM: 'Prime Minister',
+        rolePresident: 'President',
+        gameOverTitle: '🎉 Game Over!',
+        finalScoreLabel: 'Your final score:',
+        pointsSuffix: 'points',
+        newGameBtn: 'New Game 🔄',
+        settingsTitle: 'Settings',
+        languageLabel: 'Interface Language',
+        territoriesLabel: 'Also include regions and provinces (like Texas, Wales)',
+        closeBtn: 'Close',
+        factBtnFirst: '📖 Interesting Fact',
+        factBtnMore: '📖 Another Fact',
+        factLoading: 'Loading...',
+        factUnavailable: 'No info available right now'
+      }
+    };
+
+    let currentQuestions = [];
+    let currentOptionsEntries = []; // אובייקטי הישויות של אפשרויות הבחירה בשאלה הנוכחית, לצורך רינדור מחדש בשינוי שפה
+    let currentStep = 0;
+    let totalScore = 0;
+    let map, geoLayer;
+    let surpriseMe = false;
+    let mapRotationAngle = 0;
+    let currentTileLayer;
+    let hintMarker = null;
+    let viewMode = 'flat'; // 'flat' (Leaflet) | 'globe' (globe.gl תלת-ממד)
+    let globeInstance = null;
+    let hintUsed = false;
+    let currentLang = 'he'; // 'he' | 'en'
+    let includeTerritories = false;
+
+    // מחזיר את מחרוזת ה-UI המבוקשת בשפה הנוכחית. אם הערך במילון הוא פונקציה, מפעילים אותה עם הפרמטרים
+    function t(key, ...args) {
+      const value = STRINGS[currentLang][key];
+      return typeof value === 'function' ? value(...args) : value;
+    }
+
+    // שם התצוגה של ישות (מדינה/טריטוריה) בשפה הנתונה. entry.name הוא תמיד המזהה הקנוני (עברית), לא תלוי-שפה
+    function entryName(entry, lang) {
+      return lang === 'en' ? (entry.nameEn || entry.query) : entry.name;
+    }
+
+    // כותרת ערך ב-Wikipedia עבור ישות, בהתאם לשפה (מוריד סיומת בסוגריים כמו "(ארה\"ב)"/"(US)")
+    function wikiTitle(entry, lang) {
+      return entryName(entry, lang).replace(/\s*\([^)]*\)\s*$/, '');
+    }
+
+    // מאגר המדינות/טריטוריות הפעיל למשחק, בהתאם להגדרת "כלול גם אזורים ומחוזות"
+    function activeDatabase() {
+      return includeTerritories ? database : database.filter(d => d.continent !== 'territory');
+    }
+
+    // ערבוב מערך (Fisher-Yates)
+    function shuffleArray(arr) {
+      const a = arr.slice();
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    }
+
+    // בחירת 10 שאלות אקראיות למשחק חדש, ומיד מתחילים לטעון הכל ברקע (גבולות מפה, מנהיגים, דגלים)
+    function buildQuestionSet() {
+      currentQuestions = shuffleArray(activeDatabase()).slice(0, 10);
+      prefetchBoundaries(currentQuestions);
+      prefetchLeaders(currentQuestions);
+      prefetchFlagImages(currentQuestions);
+    }
+
+    // "חימום" קאש הדפדפן לתמונות הדגלים הרלוונטיות לסבב (כדי שיופיעו מיידית בשאלת בונוס)
+    function prefetchFlagImages(questions) {
+      const relevant = new Set();
+      questions.forEach(q => { if (q.iso2) relevant.add(q.iso2); });
+      // מוסיפים גם כמה דגלים נוספים מאותה יבשת לכל שאלה, כדי שגם המסיחים יהיו מוכנים
+      questions.forEach(q => {
+        database.filter(d => d.iso2 && d.continent === q.continent).slice(0, 4).forEach(d => relevant.add(d.iso2));
+      });
+      relevant.forEach(code => { const img = new Image(); img.src = flagUrl(code); });
+    }
+
+    // יצירת 4 אפשרויות בחירה (התשובה הנכונה + 3 מסיחים אקראיים, מנוסים לפי אותה יבשת אם אפשר).
+    // מחזיר אובייקטי ישות מלאים (לא מחרוזות) כדי לאפשר רינדור מחדש בשפה אחרת מבלי להגריל שוב
+    function buildOptions(correct) {
+      const pool = activeDatabase();
+      const sameContinent = pool.filter(d => d.continent === correct.continent && d.name !== correct.name);
+      const others = pool.filter(d => d.continent !== correct.continent && d.name !== correct.name);
+      const shuffledPool = shuffleArray(sameContinent.length >= 3 ? sameContinent : sameContinent.concat(shuffleArray(others)));
+      const distractors = [];
+      for (const item of shuffledPool) {
+        if (distractors.length >= 3) break;
+        if (!distractors.some(d => d.name === item.name)) distractors.push(item);
+      }
+      return shuffleArray([correct, ...distractors]);
+    }
+
+    // הגדרת סגנונות מפה (כולם ללא שמות!) - לכל סגנון גם תבנית URL למפה השטוחה וגם פונקציית טיילים לגלובוס
+    const mapLayerOrder = ['street', 'satellite', 'terrain'];
+    const mapLayerMeta = {
+      street: {
+        labelKey: 'layerStreet',
+        tileUrl: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager_nolabels/{z}/{x}/{y}{r}.png',
+        globeTileUrl: (x, y, l) => `https://a.basemaps.cartocdn.com/rastertiles/voyager_nolabels/${l}/${x}/${y}.png`
+      },
+      satellite: {
+        labelKey: 'layerSatellite',
+        tileUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        globeTileUrl: (x, y, l) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${l}/${y}/${x}`
+      },
+      terrain: {
+        labelKey: 'layerTerrain',
+        // מפה פיזית עם צביעה לפי גובה (ירוק/חום/לבן בפסגות) - ללא שמות מקומות.
+        // הרזולוציה המקורית של השירות הזה מוגבלת לזום 8, אז מעבר לזה Leaflet ימתח את התמונה (מטושטש אך לא ריק)
+        tileUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/{z}/{y}/{x}',
+        tileOptions: { maxNativeZoom: 8 },
+        globeTileUrl: (x, y, l) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/${Math.min(l, 8)}/${y >> Math.max(0, l - 8)}/${x >> Math.max(0, l - 8)}`
+      }
+    };
+    let mapLayerMode = 'street';
+
+    // אתחול המפה והמשחק
+    function initMap() {
+      map = L.map('map', { zoomControl: false, attributionControl: false }).setView([20, 0], 2);
+      applyMapLayer();
+      setupTwoFingerRotate();
+
+      buildQuestionSet();
+      loadQuestion();
+    }
+
+    // מעבר לסגנון המפה הבא (רגילה -> לוויין -> גבהים -> חוזר חלילה), מיושם הן על המפה השטוחה והן על הגלובוס
+    function cycleMapLayer() {
+      const idx = mapLayerOrder.indexOf(mapLayerMode);
+      mapLayerMode = mapLayerOrder[(idx + 1) % mapLayerOrder.length];
+      applyMapLayer();
+    }
+
+    function applyMapLayer() {
+      const meta = mapLayerMeta[mapLayerMode];
+      document.getElementById('layer-btn').innerText = t(meta.labelKey);
+
+      // מפה שטוחה
+      if (currentTileLayer) map.removeLayer(currentTileLayer);
+      currentTileLayer = L.tileLayer(meta.tileUrl, Object.assign({ maxZoom: 18 }, meta.tileOptions)).addTo(map);
+
+      // גלובוס (אם כבר נוצר) - צריך לרענן ידנית כי שינוי ה-URL בלבד לא מרענן טיילים שכבר נטענו
+      if (globeInstance) {
+        globeInstance.globeTileEngineUrl(meta.globeTileUrl);
+        globeInstance.globeTileEngineClearCache();
+        const pov = globeInstance.pointOfView();
+        globeInstance.pointOfView(pov, 0);
+      }
+    }
+
+    // יצירת מופע הגלובוס התלת-ממדי בפעם הראשונה בלבד (טעינה עצלה, כדי לא להעמיס אם אף אחד לא משתמש בו)
+    function ensureGlobe() {
+      if (globeInstance) return globeInstance;
+      globeInstance = Globe()(document.getElementById('globe-container'))
+        .backgroundColor('rgba(0,0,0,0)')
+        .showAtmosphere(true)
+        .atmosphereColor('#3a8ee6')
+        .polygonGeoJsonGeometry(d => d)
+        .polygonCapColor(() => 'rgba(255, 234, 0, 0.45)')
+        .polygonSideColor(() => 'rgba(255, 204, 0, 0.35)')
+        .polygonStrokeColor(() => '#ffcc00')
+        .polygonAltitude(0.006)
+        .htmlLat(d => d.lat)
+        .htmlLng(d => d.lng)
+        .htmlElement(d => d.el)
+        .htmlElementsData([]);
+      return globeInstance;
+    }
+
+    // three-globe מצייר לפי כיוון-היקף (winding) הפוך מהתקן הרשמי של GeoJSON (RFC 7946).
+    // בלי התיקון הזה, כל המדינה מקבלת צביעה על פני כל כדור הארץ במקום רק על השטח שלה
+    function fixWindingForGlobe(geometry) {
+      const reverseRing = ring => ring.slice().reverse();
+      if (geometry.type === 'Polygon') {
+        return { type: 'Polygon', coordinates: geometry.coordinates.map(reverseRing) };
+      }
+      if (geometry.type === 'MultiPolygon') {
+        return { type: 'MultiPolygon', coordinates: geometry.coordinates.map(poly => poly.map(reverseRing)) };
+      }
+      return geometry;
+    }
+
+    // עדכון צורת הישות המוצגת על הגלובוס ומיקום המצלמה, בהתאם לשאלה הנוכחית ולמצב "תפתיע אותי"
+    function renderGlobeQuestion() {
+      const data = currentQuestions[currentStep];
+      if (!data || !data.geo || !globeInstance || !geoLayer) return;
+
+      globeInstance.polygonsData([fixWindingForGlobe(data.geo)]);
+
+      const center = geoLayer.getBounds().getCenter();
+      if (surpriseMe) {
+        // נקודת מבט רנדומלית שאינה ממורכזת על המדינה - צריך לסובב את הגלובוס כדי למצוא אותה
+        globeInstance.pointOfView({ lat: Math.random() * 160 - 80, lng: Math.random() * 360 - 180, altitude: 2 }, 0);
+      } else {
+        globeInstance.pointOfView({ lat: center.lat, lng: center.lng, altitude: 1.6 }, 800);
+      }
+    }
+
+    // מעבר בין תצוגת מפה שטוחה לתצוגת גלובוס תלת-ממדי (דומה ל-Google Earth)
+    function toggleViewMode() {
+      viewMode = viewMode === 'flat' ? 'globe' : 'flat';
+      document.getElementById('view-mode-btn').innerText = viewMode === 'flat' ? t('globeBtn') : t('mapBtn');
+
+      document.getElementById('map').style.display = viewMode === 'flat' ? 'block' : 'none';
+      document.getElementById('globe-container').style.display = viewMode === 'globe' ? 'block' : 'none';
+
+      if (viewMode === 'globe') {
+        const isNewGlobe = !globeInstance;
+        ensureGlobe();
+        if (isNewGlobe) applyMapLayer(); // סנכרון סגנון התצוגה הנוכחי (רגילה/לוויין/גבהים) לגלובוס החדש
+        renderGlobeQuestion();
+      } else {
+        map.invalidateSize();
+        if (geoLayer) {
+          map.fitBounds(geoLayer.getBounds(), { padding: [40, 40] });
+          if (surpriseMe) applySurpriseEffect();
+          else setMapRotation(0);
+        }
+      }
+    }
+
+    // שליפת גבולות אמיתיים מ-OpenStreetMap (Nominatim) לפי שם, עם קאש כדי לא לשלוף פעמיים
+    async function fetchBoundary(query) {
+      // polygon_threshold מפשט את קווי המתאר (מהיר יותר להורדה ולציור, בלי לפגוע בדיוק בזום הזה)
+      const url = `https://nominatim.openstreetmap.org/search?format=json&polygon_geojson=1&polygon_threshold=0.01&limit=1&q=${encodeURIComponent(query)}`;
+      const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+      if (!res.ok) throw new Error('Nominatim request failed');
+      const results = await res.json();
+      if (!results.length || !results[0].geojson) throw new Error('No boundary found for ' + query);
+      return results[0].geojson;
+    }
+
+    // גרסה מקוששת שמתחילה שליפה רק פעם אחת לכל ישות ומשתפת את אותה הבטחה
+    function getBoundaryCached(entry) {
+      if (entry.geo) return Promise.resolve(entry.geo);
+      if (!entry._geoPromise) {
+        entry._geoPromise = fetchBoundary(entry.query).then(g => { entry.geo = g; return g; });
+      }
+      return entry._geoPromise;
+    }
+
+    // טעינה מוקדמת ברקע של כל הגבולות לסבב הנוכחי (מקבילית, עם הגבלה קלה כדי לא להעמיס על Nominatim)
+    async function prefetchBoundaries(questions) {
+      const concurrency = 3;
+      let idx = 0;
+      async function worker() {
+        while (idx < questions.length) {
+          const q = questions[idx++];
+          try { await getBoundaryCached(q); } catch (e) { /* יינסה שוב בזמן הטעינה בפועל */ }
+          await new Promise(r => setTimeout(r, 150));
+        }
+      }
+      await Promise.all(Array.from({ length: concurrency }, worker));
+    }
+
+    // טעינת שאלה
+    async function loadQuestion() {
+      const data = currentQuestions[currentStep];
+
+      // עדכון UI
+      document.getElementById('q-num').innerText = currentStep + 1;
+      document.getElementById('prompt-text').innerText = t('promptLoading');
+      document.getElementById('bonus-panel').style.display = "none";
+      document.getElementById('next-btn').style.display = "none";
+      document.getElementById('bonus-content').innerHTML = "";
+      document.getElementById('fact-section').style.display = "none";
+      document.getElementById('fact-content').innerText = "";
+
+      // ניקוי כפתורי בחירה בזמן הטעינה
+      const optionsContainer = document.getElementById('options-container');
+      optionsContainer.style.display = "grid";
+      optionsContainer.innerHTML = "";
+
+      if (geoLayer) { map.removeLayer(geoLayer); geoLayer = null; }
+
+      // איפוס הרמז לשאלה החדשה
+      if (hintMarker) { map.removeLayer(hintMarker); hintMarker = null; }
+      if (globeInstance) globeInstance.htmlElementsData([]);
+      hintUsed = false;
+      const hintBtn = document.getElementById('hint-btn');
+      const hintAvailable = !!(data.iso2 || data.code);
+      hintBtn.disabled = !hintAvailable;
+      hintBtn.title = hintAvailable ? "" : t('hintUnavailable');
+
+      // שליפת גבול אמיתי (עם קאש בתוך האובייקט עצמו)
+      try {
+        if (!data.geo) {
+          data.geo = await getBoundaryCached(data);
+        }
+      } catch (err) {
+        document.getElementById('prompt-text').innerText = t('promptError');
+        console.error(err);
+        return;
+      }
+
+      // ודא שעדיין באותה שאלה (למניעת מרוץ תגובות אם המשתמש לוחץ מהר)
+      if (currentQuestions[currentStep] !== data) return;
+
+      document.getElementById('prompt-text').innerText = t('promptDefault');
+
+      geoLayer = L.geoJSON(data.geo, {
+        style: { color: '#ffcc00', weight: 3, fillColor: '#ffea00', fillOpacity: 0.4 }
+      }).addTo(map);
+
+      // עדכון התצוגה הפעילה בלבד - מפה שטוחה או גלובוס (השנייה נשארת מוכנה ברקע, מוסתרת)
+      if (viewMode === 'flat') {
+        map.fitBounds(geoLayer.getBounds(), { padding: [40, 40] });
+        if (surpriseMe) applySurpriseEffect();
+        else setMapRotation(0);
+      } else {
+        renderGlobeQuestion();
+      }
+
+      // בניה דינמית של כפתורי הבחירה (מוגרלות מחדש בכל שאלה). data-canonical-name הוא המזהה הקבוע
+      // (שם עברי) שלא תלוי בשפת התצוגה - כך ש-checkAnswer עובד נכון גם אחרי החלפת שפה
+      currentOptionsEntries = buildOptions(data);
+      currentOptionsEntries.forEach(optEntry => {
+        const btn = document.createElement('button');
+        btn.className = "btn-option";
+        btn.innerText = entryName(optEntry, currentLang);
+        btn.dataset.canonicalName = optEntry.name;
+        btn.onclick = () => checkAnswer(btn, optEntry.name, data.name);
+        optionsContainer.appendChild(btn);
+      });
+    }
+
+    // בדיקת תשובה. selectedName/correctName הם תמיד השם הקנוני (עברי), לא תלויים בשפת התצוגה
+    function checkAnswer(selectedBtn, selectedName, correctName) {
+      const allBtns = document.querySelectorAll('.btn-option');
+      allBtns.forEach(b => b.disabled = true);
+      document.getElementById('hint-btn').disabled = true;
+      const data = currentQuestions[currentStep];
+
+      if (selectedName === correctName) {
+        selectedBtn.classList.add('correct');
+        totalScore += 100;
+        document.getElementById('score').innerText = totalScore;
+
+        setTimeout(() => {
+          document.getElementById('options-container').style.display = "none";
+          document.getElementById('bonus-panel').style.display = "flex";
+          document.getElementById('bonus-content').innerHTML = `<div style="text-align:center; color:#666;">${t('bonusLoading')}</div>`;
+          prepareBonus(data);
+        }, 600);
+      } else {
+        selectedBtn.classList.add('wrong');
+        allBtns.forEach(b => { if (b.dataset.canonicalName === correctName) b.classList.add('correct'); });
+        showNextButton();
+      }
+    }
+
+    // מציג את כפתור "לשאלה הבאה" יחד עם אזור העובדה המעניינת, ומאפס את מצב האחרון לשאלה הנוכחית
+    function showNextButton() {
+      document.getElementById('next-btn').style.display = "block";
+      document.getElementById('fact-section').style.display = "flex";
+      document.getElementById('fact-btn').innerText = t('factBtnFirst');
+      document.getElementById('fact-content').innerText = "";
+    }
+
+    // כפתור רמז: חושף אקראית את קוד המדינה/מחוז או את הדגל (אם קיים דגל), ומציג אותו בתוך צורת הישות על המפה
+    function showHint() {
+      const data = currentQuestions[currentStep];
+      const code = data.iso2 || data.code;
+      if (hintUsed || !code || !geoLayer) return;
+
+      hintUsed = true;
+      document.getElementById('hint-btn').disabled = true;
+
+      // אם יש דגל - הגרלה בין דגל לקוד. אם אין דגל (למשל טריטוריה) - מציגים רק את הקוד
+      const showFlag = !!data.iso2 && Math.random() < 0.5;
+      const html = showFlag
+        ? `<div class="hint-flag"><img src="${flagUrl(data.iso2)}" alt="${code}"></div>`
+        : `<div class="hint-iso">${code}</div>`;
+
+      const center = geoLayer.getBounds().getCenter();
+      if (viewMode === 'flat') {
+        const icon = L.divIcon({ html, className: '', iconSize: null });
+        hintMarker = L.marker(center, { icon, interactive: false }).addTo(map);
+      } else if (globeInstance) {
+        const wrapper = document.createElement('div');
+        wrapper.innerHTML = html;
+        globeInstance.htmlElementsData([{ lat: center.lat, lng: center.lng, el: wrapper.firstElementChild }]);
+      }
+    }
+
+    // אילו סוגי בונוס זמינים לישות הנוכחית
+    function getAvailableBonusTypes(entry) {
+      const types = [];
+      if (entry.year !== null) types.push('year');
+      if (entry.iso2) types.push('flag');
+      if (entry.continent !== 'territory') types.push('leader');
+      return types;
+    }
+
+    function withTimeout(promise, ms) {
+      return Promise.race([
+        promise,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))
+      ]);
+    }
+
+    // בחירת סוג בונוס אקראי, עם נפילה חזרה לסוג אחר אם השליפה נכשלת
+    async function prepareBonus(entry) {
+      const types = shuffleArray(getAvailableBonusTypes(entry));
+      for (const type of types) {
+        try {
+          if (type === 'year') {
+            renderYearBonus(entry);
+            return;
+          }
+          if (type === 'flag') {
+            const options = buildFlagOptions(entry);
+            if (options) {
+              renderChoiceBonusOptions(t('bonusFlagQuestion', entryName(entry, currentLang)), options, true);
+              return;
+            }
+            continue;
+          }
+          if (type === 'leader') {
+            const info = await withTimeout(fetchLeaderBonus(entry), 8000);
+            if (info) {
+              const options = shuffleArray([
+                { label: info.correctLabel, isCorrect: true },
+                ...info.distractorLabels.map(l => ({ label: l, isCorrect: false }))
+              ]);
+              const roleLabel = t(info.roleKey === 'pm' ? 'rolePM' : 'rolePresident');
+              renderChoiceBonusOptions(t('bonusLeaderQuestion', roleLabel, entryName(entry, currentLang)), options, false);
+              return;
+            }
+            continue;
+          }
+        } catch (err) {
+          console.error('Bonus type failed: ' + type, err);
+          continue;
+        }
+      }
+      // אין בונוס זמין - עוברים ישר הלאה
+      document.getElementById('bonus-panel').style.display = "none";
+      showNextButton();
+    }
+
+    // --- בונוס: שנת ייסוד/עצמאות ---
+    function renderYearBonus(entry) {
+      document.getElementById('bonus-content').innerHTML = `
+        <div style="font-weight:bold; color:#1a73e8;">${t('bonusYearQuestion', entryName(entry, currentLang), entry.continent === 'territory')}</div>
+        <div class="year-input-group" style="margin-top:10px;">
+          <input type="number" id="bonus-year" placeholder="${t('yearPlaceholder')}">
+          <button class="action-btn" onclick="submitYearBonus()">${t('submitBtn')}</button>
+        </div>`;
+    }
+
+    function submitYearBonus() {
+      const userYear = parseInt(document.getElementById('bonus-year').value);
+      const targetData = currentQuestions[currentStep];
+      let msg;
+
+      if (!isNaN(userYear)) {
+        const diff = Math.abs(userYear - targetData.year);
+        let bonusPoints = 0;
+        if (diff === 0) bonusPoints = 50;
+        else if (diff <= 5) bonusPoints = 35;
+        else if (diff <= 20) bonusPoints = 20;
+        else if (diff <= 50) bonusPoints = 10;
+
+        totalScore += bonusPoints;
+        document.getElementById('score').innerText = totalScore;
+        msg = t('yearCorrect', targetData.year, bonusPoints);
+      } else {
+        msg = t('yearMissed', targetData.year);
+      }
+
+      document.getElementById('bonus-content').innerHTML = `<div style="font-weight:bold; color:#1a73e8;">${msg}</div>`;
+      showNextButton();
+    }
+
+    // --- בונוס: זיהוי דגל / זיהוי מנהיג (מולטיפל צ'ויס משותף) ---
+    function renderChoiceBonusOptions(promptText, options, isImage) {
+      document.getElementById('bonus-content').innerHTML =
+        `<div style="font-weight:bold; color:#1a73e8;">${promptText}</div>
+         <div class="options-grid" style="margin-top:10px;" id="bonus-options"></div>`;
+
+      const container = document.getElementById('bonus-options');
+      options.forEach(opt => {
+        const btn = document.createElement('button');
+        btn.className = "btn-option";
+        btn.dataset.correct = opt.isCorrect ? "true" : "false";
+        if (isImage) {
+          btn.innerHTML = `<img src="${opt.label}" alt="flag" style="width:100%; height:60px; object-fit:cover; border-radius:4px; display:block; pointer-events:none;">`;
+        } else {
+          btn.innerText = opt.label;
+        }
+        btn.onclick = () => {
+          const allOptBtns = Array.from(container.querySelectorAll('.btn-option'));
+          allOptBtns.forEach(b => b.disabled = true);
+          if (btn.dataset.correct === "true") {
+            btn.classList.add('correct');
+            totalScore += 50;
+          } else {
+            btn.classList.add('wrong');
+            const correctBtn = allOptBtns.find(b => b.dataset.correct === "true");
+            if (correctBtn) correctBtn.classList.add('correct');
+          }
+          document.getElementById('score').innerText = totalScore;
+          setTimeout(showNextButton, 700);
+        };
+        container.appendChild(btn);
+      });
+    }
+
+    function flagUrl(iso2) {
+      return `https://flagcdn.com/w320/${iso2.toLowerCase()}.png`;
+    }
+
+    function buildFlagOptions(entry) {
+      const pool = activeDatabase().filter(d => d.iso2 && d.name !== entry.name);
+      if (pool.length < 3) return null;
+
+      const sameContinent = pool.filter(d => d.continent === entry.continent);
+      const others = pool.filter(d => d.continent !== entry.continent);
+      const shuffled = shuffleArray(sameContinent.length >= 3 ? sameContinent : sameContinent.concat(shuffleArray(others)));
+
+      const distractors = [];
+      for (const item of shuffled) {
+        if (distractors.length >= 3) break;
+        if (!distractors.find(d => d.iso2 === item.iso2)) distractors.push(item);
+      }
+      if (distractors.length < 3) return null;
+
+      return shuffleArray([
+        { label: flagUrl(entry.iso2), isCorrect: true },
+        ...distractors.map(d => ({ label: flagUrl(d.iso2), isCorrect: false }))
+      ]);
+    }
+
+    // --- בונוס: מי ראש הממשלה/הנשיא (מבוסס Wikidata) ---
+    async function wikidataSearchQid(name) {
+      const url = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(name)}&language=en&format=json&origin=*&limit=1`;
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const data = await res.json();
+      return (data.search && data.search[0]) ? data.search[0].id : null;
+    }
+
+    // שליפה משולבת של שתי התכונות (ראש ממשלה + נשיא) בבקשה אחת במקום שתיים
+    async function wikidataGetClaims(qid) {
+      const url = `https://www.wikidata.org/w/api.php?action=wbgetclaims&entity=${qid}&property=P6|P35&format=json&origin=*`;
+      const res = await fetch(url);
+      if (!res.ok) return {};
+      const data = await res.json();
+      return data.claims || {};
+    }
+
+    async function wikidataGetLabel(qid) {
+      const url = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${qid}&props=labels&languages=he%7Cen&format=json&origin=*`;
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const data = await res.json();
+      const labels = data.entities && data.entities[qid] && data.entities[qid].labels;
+      if (!labels) return null;
+      return (labels[currentLang] && labels[currentLang].value) || (labels.he && labels.he.value) || (labels.en && labels.en.value) || null;
+    }
+
+    async function fetchCurrentLeaderLabel(query) {
+      const qid = await wikidataSearchQid(query);
+      if (!qid) return null;
+      const claims = await wikidataGetClaims(qid);
+      let role = claims['P6'] && claims['P6'].length ? { list: claims['P6'], roleKey: 'pm' } : null;
+      if (!role) role = claims['P35'] && claims['P35'].length ? { list: claims['P35'], roleKey: 'president' } : null;
+      if (!role) return null;
+      const personQid = role.list[0].mainsnak && role.list[0].mainsnak.datavalue && role.list[0].mainsnak.datavalue.value.id;
+      if (!personQid) return null;
+      const label = await wikidataGetLabel(personQid);
+      if (!label) return null;
+      return { label, roleKey: role.roleKey };
+    }
+
+    // קאש לפי ישות - כדי לא לשלוף פעמיים את אותה מדינה, ומאפשר טעינה מוקדמת ברקע
+    function getLeaderInfoCached(entry) {
+      if (!entry._leaderPromise) {
+        entry._leaderPromise = fetchCurrentLeaderLabel(entry.query).catch(() => null);
+      }
+      return entry._leaderPromise;
+    }
+
+    // טעינה מוקדמת ברקע של ראשי הממשלה/נשיאים לכל שאלה בסבב (למקרה שסוג הבונוס שייבחר יהיה 'leader')
+    function prefetchLeaders(questions) {
+      questions.forEach(q => {
+        if (q.continent !== 'territory') getLeaderInfoCached(q);
+      });
+    }
+
+    async function fetchLeaderBonus(entry) {
+      const correct = await getLeaderInfoCached(entry);
+      if (!correct) return null;
+
+      const candidates = shuffleArray(activeDatabase().filter(d => d.continent !== 'territory' && d.name !== entry.name));
+      const sameContinent = candidates.filter(d => d.continent === entry.continent);
+      const others = candidates.filter(d => d.continent !== entry.continent);
+      const tryList = sameContinent.concat(others).slice(0, 6);
+
+      // שליפה מקבילית של כל המסיחים במקום אחד-אחרי-השני, לזירוז משמעותי
+      const results = await Promise.allSettled(tryList.map(cand => getLeaderInfoCached(cand)));
+
+      const distractorLabels = [];
+      for (const r of results) {
+        if (distractorLabels.length >= 3) break;
+        if (r.status === 'fulfilled' && r.value && r.value.label !== correct.label && !distractorLabels.includes(r.value.label)) {
+          distractorLabels.push(r.value.label);
+        }
+      }
+      if (distractorLabels.length < 3) return null;
+
+      return { roleKey: correct.roleKey, correctLabel: correct.label, distractorLabels: distractorLabels.slice(0, 3) };
+    }
+
+    // מעבר לשאלה הבאה
+    function nextQuestion() {
+      currentStep++;
+      if (currentStep >= 10) {
+        showSummary();
+      } else {
+        loadQuestion();
+      }
+    }
+
+    // הפעלה/כיבוי של "תפתיע אותי". במפה שטוחה: סיבוב + הזזת המרכז. בגלובוס: מצלמה שמתחילה בנקודה רנדומלית ולא ממורכזת על המדינה
+    function toggleSurpriseMe() {
+      surpriseMe = !surpriseMe;
+      const btn = document.getElementById('surprise-btn');
+      btn.innerText = t('surpriseBtn', surpriseMe);
+
+      if (viewMode === 'flat') {
+        if (surpriseMe) {
+          applySurpriseEffect();
+        } else {
+          setMapRotation(0);
+          if (geoLayer) map.fitBounds(geoLayer.getBounds(), { padding: [40, 40] });
+        }
+      } else if (globeInstance) {
+        renderGlobeQuestion();
+      }
+    }
+
+    function applySurpriseEffect() {
+      setMapRotation(Math.floor(Math.random() * 360));
+
+      // הזזה רנדומלית של מרכז התצוגה, כדי שהמדינה לא תמיד תשב בדיוק במרכז המסך
+      const size = map.getSize();
+      const offsetX = (Math.random() - 0.5) * size.x * 0.6;
+      const offsetY = (Math.random() - 0.5) * size.y * 0.6;
+      map.panBy([offsetX, offsetY], { animate: false });
+    }
+
+    // מקור אמת יחיד לזווית הסיבוב של המפה השטוחה - גם "תפתיע אותי" וגם סיבוב ידני בטאץ' עוברים דרכו
+    function setMapRotation(angle) {
+      mapRotationAngle = ((angle % 360) + 360) % 360;
+      document.getElementById('map').style.transform = `rotate(${mapRotationAngle}deg)`;
+    }
+
+    // סיבוב ידני של המפה השטוחה במחוות שתי-אצבעות (כמו ב-Google/Apple Maps). לא נוגעים ב-preventDefault
+    // כדי שהזום/גרירה הרגילים של Leaflet ימשיכו לעבוד באותה מחווה; capture כדי לא להיות תלויים בהתנהגות Leaflet
+    function setupTwoFingerRotate() {
+      const el = document.getElementById('map-wrapper');
+      let gestureStartAngle = null;
+      let gestureBaseRotation = 0;
+
+      function angleOf(touches) {
+        const dx = touches[1].clientX - touches[0].clientX;
+        const dy = touches[1].clientY - touches[0].clientY;
+        return Math.atan2(dy, dx) * 180 / Math.PI;
+      }
+
+      function startGesture(touches) {
+        gestureStartAngle = angleOf(touches);
+        gestureBaseRotation = mapRotationAngle;
+      }
+
+      el.addEventListener('touchstart', e => {
+        if (viewMode === 'flat' && e.touches.length === 2) startGesture(e.touches);
+        else gestureStartAngle = null;
+      }, { capture: true, passive: true });
+
+      el.addEventListener('touchmove', e => {
+        if (gestureStartAngle === null || e.touches.length !== 2) return;
+        setMapRotation(gestureBaseRotation + (angleOf(e.touches) - gestureStartAngle));
+      }, { capture: true, passive: true });
+
+      el.addEventListener('touchend', e => {
+        if (e.touches.length === 2) startGesture(e.touches);
+        else gestureStartAngle = null;
+      }, { capture: true, passive: true });
+    }
+
+    // --- הגדרות (שפה + כלול טריטוריות) ---
+    let territoriesAtSettingsOpen = false;
+
+    function openSettings() {
+      document.getElementById('settings-screen').style.display = 'flex';
+      document.querySelectorAll('.lang-btn').forEach(b => b.classList.toggle('active', b.dataset.lang === currentLang));
+      document.getElementById('territories-checkbox').checked = includeTerritories;
+      territoriesAtSettingsOpen = includeTerritories;
+    }
+
+    function closeSettings() {
+      document.getElementById('settings-screen').style.display = 'none';
+      // שינוי בהגדרת הטריטוריות משנה את מאגר השאלות עצמו - מתחילים סבב חדש כדי לא לבלבל באמצע משחק
+      if (includeTerritories !== territoriesAtSettingsOpen) restartGame();
+    }
+
+    function setLanguage(lang) {
+      if (lang === currentLang) return;
+      currentLang = lang;
+      document.querySelectorAll('.lang-btn').forEach(b => b.classList.toggle('active', b.dataset.lang === lang));
+      applyLanguage();
+    }
+
+    function onTerritoriesToggle(checked) {
+      includeTerritories = checked;
+    }
+
+    // מיפוי מצב שכבת המפה למחרוזת התווית שלה (לצורך רינדור מחדש של layer-btn בשינוי שפה)
+    const layerLabelKeys = { street: 'layerStreet', satellite: 'layerSatellite', terrain: 'layerTerrain' };
+
+    // רינדור מחדש של כל טקסטי ה-UI הסטטיים בשפה החדשה, כולל השאלה הנוכחית (בלי להגריל/לטעון מחדש)
+    function applyLanguage() {
+      document.documentElement.lang = currentLang;
+      document.documentElement.dir = currentLang === 'he' ? 'rtl' : 'ltr';
+      document.title = t('title');
+
+      document.getElementById('question-word').innerText = t('questionWord');
+      document.getElementById('score-label').innerText = t('scoreLabel');
+      document.getElementById('view-mode-btn').innerText = viewMode === 'flat' ? t('globeBtn') : t('mapBtn');
+      document.getElementById('layer-btn').innerText = t(layerLabelKeys[mapLayerMode]);
+      document.getElementById('surprise-btn').innerText = t('surpriseBtn', surpriseMe);
+      document.getElementById('hint-btn').innerText = t('hintBtn');
+      document.getElementById('next-btn').innerText = t('nextBtn');
+      document.getElementById('game-over-title').innerText = t('gameOverTitle');
+      document.getElementById('final-score-label').innerText = t('finalScoreLabel');
+      document.getElementById('final-score-suffix').innerText = t('pointsSuffix');
+      document.getElementById('new-game-btn').innerText = t('newGameBtn');
+      document.getElementById('settings-title').innerText = t('settingsTitle');
+      document.getElementById('settings-lang-label').innerText = t('languageLabel');
+      document.getElementById('settings-territories-label').innerText = t('territoriesLabel');
+      document.getElementById('settings-close-btn').innerText = t('closeBtn');
+
+      const hintBtn = document.getElementById('hint-btn');
+      if (hintBtn.disabled) hintBtn.title = t('hintUnavailable');
+
+      // השאלה הנוכחית: מרעננים את הפרומפט ואת טקסט אפשרויות הבחירה, בלי להגריל/לטעון מחדש
+      if (currentQuestions[currentStep] && document.getElementById('prompt-text').innerText) {
+        document.getElementById('prompt-text').innerText = t('promptDefault');
+      }
+      document.querySelectorAll('#options-container .btn-option').forEach(btn => {
+        const entry = currentOptionsEntries.find(e => e.name === btn.dataset.canonicalName);
+        if (entry) btn.innerText = entryName(entry, currentLang);
+      });
+    }
+
+    // --- עובדה מעניינת (Wikipedia) ---
+
+    // כותרת ערך ב-Wikipedia עבור ישות, בהתאם לשפה (מוגדרת למעלה: wikiTitle)
+    async function getFactSentences(entry, lang) {
+      entry._factCache = entry._factCache || {};
+      if (entry._factCache[lang]) return entry._factCache[lang];
+
+      const title = wikiTitle(entry, lang);
+      const url = `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`;
+      const res = await fetch(url);
+      if (!res.ok) { entry._factCache[lang] = []; return []; }
+      const data = await res.json();
+      const extract = data.extract || '';
+      const sentences = extract.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(s => s.length > 15);
+      entry._factCache[lang] = sentences;
+      return sentences;
+    }
+
+    // חושף עובדה אקראית (שלא הוצגה עדיין בסבב הנוכחי) על הישות, נטענת רק כשלוחצים על הכפתור
+    async function showCountryFact() {
+      const entry = currentQuestions[currentStep];
+      const btn = document.getElementById('fact-btn');
+      const box = document.getElementById('fact-content');
+      btn.disabled = true;
+
+      try {
+        const sentences = await getFactSentences(entry, currentLang);
+        if (!sentences.length) { box.innerText = t('factUnavailable'); return; }
+
+        entry._factShown = entry._factShown || {};
+        const shown = entry._factShown[currentLang] || (entry._factShown[currentLang] = new Set());
+        let pool = sentences.map((s, i) => i).filter(i => !shown.has(i));
+        if (!pool.length) { shown.clear(); pool = sentences.map((s, i) => i); }
+        const idx = pool[Math.floor(Math.random() * pool.length)];
+        shown.add(idx);
+
+        box.innerText = sentences[idx];
+        btn.innerText = t('factBtnMore');
+      } catch (err) {
+        console.error(err);
+        box.innerText = t('factUnavailable');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    // מסך סיכום
+    function showSummary() {
+      document.getElementById('summary-screen').style.display = "flex";
+      document.getElementById('final-score').innerText = totalScore;
+    }
+
+    function restartGame() {
+      currentStep = 0;
+      totalScore = 0;
+      document.getElementById('score').innerText = 0;
+      document.getElementById('summary-screen').style.display = "none";
+      buildQuestionSet();
+      loadQuestion();
+    }
+
+    // הפעלה ראשונית
+    window.onload = initMap;
+  </script>
+</body>
+</html>
