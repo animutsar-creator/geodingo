@@ -486,7 +486,11 @@
         globeTileUrl: (x, y, l) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/${Math.min(l, 8)}/${y >> Math.max(0, l - 8)}/${x >> Math.max(0, l - 8)}`
       }
     };
-    let mapLayerMode = 'street';
+    // לכל תצוגה (שטוחה/גלובוס) יש ברירת מחדל וזיכרון סגנון משלה - הגלובוס מתחיל בלוויין (הכי מתאים לכדור תלת-ממדי)
+    let flatLayerMode = 'street';
+    let globeLayerMode = 'satellite';
+
+    function currentLayerMode() { return viewMode === 'flat' ? flatLayerMode : globeLayerMode; }
 
     // אתחול המפה והמשחק
     function initMap() {
@@ -497,30 +501,37 @@
 
       buildQuestionSet();
       loadQuestion();
+
+      // טעינה מוקדמת ברקע של הגלובוס התלת-ממדי (מוסתר) כבר במשחק הראשון, כך שכשלוחצים על "גלובוס"
+      // בפעם הראשונה - בכל משחק שהוא - אין את ההשהיה החד-פעמית של יצירת הסצנה.
+      // applyMapLayer() חובה כאן כדי שתהיה לו טקסטורת לוויין מהרגע הראשון (אחרת הוא נשאר כדור ריק/שחור)
+      setTimeout(() => { ensureGlobe(); applyMapLayer(); }, 1200);
     }
 
-    // מעבר לסגנון המפה הבא (רגילה -> לוויין -> גבהים -> חוזר חלילה), מיושם הן על המפה השטוחה והן על הגלובוס
+    // מעבר לסגנון המפה הבא (רגילה -> לוויין -> גבהים -> חוזר חלילה) - חל רק על התצוגה הפעילה כרגע
     function cycleMapLayer() {
-      const idx = mapLayerOrder.indexOf(mapLayerMode);
-      mapLayerMode = mapLayerOrder[(idx + 1) % mapLayerOrder.length];
+      const idx = mapLayerOrder.indexOf(currentLayerMode());
+      const nextMode = mapLayerOrder[(idx + 1) % mapLayerOrder.length];
+      if (viewMode === 'flat') flatLayerMode = nextMode; else globeLayerMode = nextMode;
       applyMapLayer();
     }
 
+    // מרענן את שתי התצוגות כל אחת לפי סגנון השכבה השמור שלה, ומעדכן את הכפתור לפי התצוגה הפעילה כרגע
     function applyMapLayer() {
-      const meta = mapLayerMeta[mapLayerMode];
-      document.getElementById('layer-btn').innerText = t(meta.labelKey);
-
-      // מפה שטוחה
+      const flatMeta = mapLayerMeta[flatLayerMode];
       if (currentTileLayer) map.removeLayer(currentTileLayer);
-      currentTileLayer = L.tileLayer(meta.tileUrl, Object.assign({ maxZoom: 18 }, meta.tileOptions)).addTo(map);
+      currentTileLayer = L.tileLayer(flatMeta.tileUrl, Object.assign({ maxZoom: 18 }, flatMeta.tileOptions)).addTo(map);
 
       // גלובוס (אם כבר נוצר) - צריך לרענן ידנית כי שינוי ה-URL בלבד לא מרענן טיילים שכבר נטענו
       if (globeInstance) {
-        globeInstance.globeTileEngineUrl(meta.globeTileUrl);
+        const globeMeta = mapLayerMeta[globeLayerMode];
+        globeInstance.globeTileEngineUrl(globeMeta.globeTileUrl);
         globeInstance.globeTileEngineClearCache();
         const pov = globeInstance.pointOfView();
         globeInstance.pointOfView(pov, 0);
       }
+
+      document.getElementById('layer-btn').innerText = t(mapLayerMeta[currentLayerMode()].labelKey);
     }
 
     // יצירת מופע הגלובוס התלת-ממדי בפעם הראשונה בלבד (טעינה עצלה, כדי לא להעמיס אם אף אחד לא משתמש בו)
@@ -577,15 +588,18 @@
       document.getElementById('view-mode-btn').innerText = viewMode === 'flat' ? t('globeBtn') : t('mapBtn');
 
       document.getElementById('map').style.display = viewMode === 'flat' ? 'block' : 'none';
-      document.getElementById('globe-container').style.display = viewMode === 'globe' ? 'block' : 'none';
+      const globeContainer = document.getElementById('globe-container');
+      globeContainer.style.display = viewMode === 'globe' ? 'block' : 'none';
 
       if (viewMode === 'globe') {
-        const isNewGlobe = !globeInstance;
         ensureGlobe();
-        if (isNewGlobe) applyMapLayer(); // סנכרון סגנון התצוגה הנוכחי (רגילה/לוויין/גבהים) לגלובוס החדש
+        // אם הגלובוס נוצר ברקע בזמן שהיה מוסתר (display:none), הקנבס שלו נשאר בגודל 0x0 - צריך לתקן ידנית
+        globeInstance.width(globeContainer.clientWidth).height(globeContainer.clientHeight);
+        applyMapLayer(); // מסנכרן את סגנון השכבה ואת תווית הכפתור לתצוגה שנכנסים אליה כרגע
         renderGlobeQuestion();
       } else {
         map.invalidateSize();
+        applyMapLayer(); // מסנכרן את תווית הכפתור לסגנון השכבה של המפה השטוחה (עלול להיות שונה מזה של הגלובוס)
         if (geoLayer) {
           map.fitBounds(geoLayer.getBounds(), { padding: [40, 40] });
           if (surpriseMe) applySurpriseEffect();
@@ -1093,9 +1107,6 @@
       includeTerritories = checked;
     }
 
-    // מיפוי מצב שכבת המפה למחרוזת התווית שלה (לצורך רינדור מחדש של layer-btn בשינוי שפה)
-    const layerLabelKeys = { street: 'layerStreet', satellite: 'layerSatellite', terrain: 'layerTerrain' };
-
     // רינדור מחדש של כל טקסטי ה-UI הסטטיים בשפה החדשה, כולל השאלה הנוכחית (בלי להגריל/לטעון מחדש)
     function applyLanguage() {
       document.documentElement.lang = currentLang;
@@ -1105,7 +1116,7 @@
       document.getElementById('question-word').innerText = t('questionWord');
       document.getElementById('score-label').innerText = t('scoreLabel');
       document.getElementById('view-mode-btn').innerText = viewMode === 'flat' ? t('globeBtn') : t('mapBtn');
-      document.getElementById('layer-btn').innerText = t(layerLabelKeys[mapLayerMode]);
+      document.getElementById('layer-btn').innerText = t(mapLayerMeta[currentLayerMode()].labelKey);
       document.getElementById('surprise-btn').innerText = t('surpriseBtn', surpriseMe);
       document.getElementById('hint-btn').innerText = t('hintBtn');
       document.getElementById('next-btn').innerText = t('nextBtn');
