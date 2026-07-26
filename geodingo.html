@@ -492,7 +492,8 @@
     function initMap() {
       map = L.map('map', { zoomControl: false, attributionControl: false }).setView([20, 0], 2);
       applyMapLayer();
-      setupTwoFingerRotate();
+      // סיבוב בשתי אצבעות מבוטל כרגע - הוא התנגש עם זום-פינץ' הרגיל של Leaflet וגרם לתנועה לא צפויה.
+      // setupTwoFingerRotate();
 
       buildQuestionSet();
       loadQuestion();
